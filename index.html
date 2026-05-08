@@ -1,0 +1,958 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>LiveScribe — Live Meeting Transcriber</title>
+<style>
+  :root {
+    --bg: #0a0a0f;
+    --surface: #13131a;
+    --surface-hover: #1a1a24;
+    --border: #23232f;
+    --text: #e4e4e7;
+    --text-dim: #71717a;
+    --text-muted: #52525b;
+    --blue: #3b82f6;
+    --blue-dim: #1d4ed8;
+    --blue-glow: rgba(59, 130, 246, 0.15);
+    --green: #22c55e;
+    --red: #ef4444;
+    --amber: #f59e0b;
+    --font: 'Geist Sans', system-ui, -apple-system, sans-serif;
+    --mono: 'Geist Mono', ui-monospace, 'SF Mono', monospace;
+  }
+
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+
+  body {
+    font-family: var(--font);
+    background: var(--bg);
+    color: var(--text);
+    min-height: 100vh;
+    display: flex;
+    flex-direction: column;
+  }
+
+  /* ── Header ── */
+  .header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 12px 20px;
+    border-bottom: 1px solid var(--border);
+    background: var(--surface);
+  }
+  .header-left {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+  }
+  .logo {
+    font-size: 14px;
+    font-weight: 600;
+    letter-spacing: -0.02em;
+    color: var(--blue);
+  }
+  .logo span { color: var(--text-dim); font-weight: 400; }
+  .logo-badge {
+    font-size: 10px;
+    font-family: var(--mono);
+    color: var(--text-muted);
+    background: var(--bg);
+    border: 1px solid var(--border);
+    border-radius: 4px;
+    padding: 2px 6px;
+    letter-spacing: 0.05em;
+  }
+
+  /* ── Status indicator ── */
+  .status {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    font-size: 12px;
+    color: var(--text-dim);
+    font-family: var(--mono);
+  }
+  .status-dot {
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    background: var(--text-muted);
+    transition: background 0.3s;
+  }
+  .status-dot.ready { background: var(--text-muted); }
+  .status-dot.recording {
+    background: var(--green);
+    box-shadow: 0 0 8px rgba(34, 197, 94, 0.5);
+    animation: pulse 1.5s ease-in-out infinite;
+  }
+  .status-dot.processing {
+    background: var(--amber);
+    box-shadow: 0 0 8px rgba(245, 158, 11, 0.4);
+  }
+  .status-dot.error {
+    background: var(--red);
+    box-shadow: 0 0 8px rgba(239, 68, 68, 0.4);
+  }
+  .status-dot.stopped { background: var(--text-muted); }
+
+  @keyframes pulse {
+    0%, 100% { opacity: 1; }
+    50% { opacity: 0.5; }
+  }
+
+  /* ── Config bar ── */
+  .config-bar {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 8px 20px;
+    border-bottom: 1px solid var(--border);
+    background: var(--surface);
+    flex-wrap: wrap;
+  }
+  .config-bar label {
+    font-size: 11px;
+    color: var(--text-dim);
+    text-transform: uppercase;
+    letter-spacing: 0.05em;
+    white-space: nowrap;
+  }
+  .config-bar input[type="password"],
+  .config-bar input[type="text"] {
+    background: var(--bg);
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    padding: 6px 10px;
+    color: var(--text);
+    font-family: var(--mono);
+    font-size: 12px;
+    outline: none;
+    transition: border-color 0.2s;
+  }
+  .config-bar input[type="password"] { flex: 1; min-width: 180px; }
+  .config-bar input[type="text"] { width: 70px; }
+  .config-bar input:focus { border-color: var(--blue); }
+  .config-bar input::placeholder { color: var(--text-muted); }
+  .config-bar select {
+    background: var(--bg);
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    padding: 6px 8px;
+    color: var(--text);
+    font-family: var(--mono);
+    font-size: 12px;
+    outline: none;
+    cursor: pointer;
+    transition: border-color 0.2s;
+  }
+  .config-bar select:focus { border-color: var(--blue); }
+  .config-sep {
+    width: 1px;
+    height: 20px;
+    background: var(--border);
+    flex-shrink: 0;
+  }
+
+  /* ── Main layout ── */
+  .main {
+    display: grid;
+    grid-template-columns: 1fr 320px;
+    flex: 1;
+    overflow: hidden;
+  }
+
+  /* ── Transcript panel ── */
+  .transcript-panel {
+    display: flex;
+    flex-direction: column;
+    border-right: 1px solid var(--border);
+    overflow: hidden;
+  }
+  .transcript-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 12px 20px;
+    border-bottom: 1px solid var(--border);
+    flex-shrink: 0;
+  }
+  .transcript-header h2 {
+    font-size: 13px;
+    font-weight: 500;
+    color: var(--text-dim);
+    text-transform: uppercase;
+    letter-spacing: 0.05em;
+  }
+  .chunk-count {
+    font-size: 11px;
+    font-family: var(--mono);
+    color: var(--text-muted);
+  }
+  .transcript-body {
+    flex: 1;
+    overflow-y: auto;
+    padding: 16px 20px;
+    scroll-behavior: smooth;
+  }
+  .transcript-body::-webkit-scrollbar { width: 4px; }
+  .transcript-body::-webkit-scrollbar-track { background: transparent; }
+  .transcript-body::-webkit-scrollbar-thumb { background: var(--border); border-radius: 2px; }
+
+  .chunk {
+    padding: 10px 14px;
+    margin-bottom: 8px;
+    border-radius: 8px;
+    background: var(--surface);
+    font-size: 14px;
+    line-height: 1.6;
+    color: var(--text-dim);
+    transition: all 0.3s;
+    border-left: 2px solid transparent;
+    animation: fadeIn 0.3s ease-out;
+  }
+  .chunk.latest {
+    color: var(--text);
+    background: var(--surface-hover);
+    border-left-color: var(--blue);
+  }
+  .chunk-time {
+    font-size: 10px;
+    font-family: var(--mono);
+    color: var(--text-muted);
+    margin-bottom: 4px;
+  }
+
+  .empty-state {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    height: 100%;
+    gap: 12px;
+    color: var(--text-muted);
+  }
+  .empty-state svg { opacity: 0.3; }
+  .empty-state p { font-size: 13px; }
+  .empty-state .empty-sub {
+    font-size: 11px;
+    font-family: var(--mono);
+    color: var(--text-muted);
+    opacity: 0.6;
+  }
+
+  @keyframes fadeIn {
+    from { opacity: 0; transform: translateY(8px); }
+    to { opacity: 1; transform: translateY(0); }
+  }
+
+  /* ── Side panel ── */
+  .side-panel {
+    display: flex;
+    flex-direction: column;
+    padding: 20px;
+    gap: 16px;
+    overflow-y: auto;
+  }
+
+  /* ── Controls ── */
+  .controls {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+  .btn {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    padding: 10px 16px;
+    border-radius: 8px;
+    border: 1px solid var(--border);
+    background: var(--surface);
+    color: var(--text);
+    font-size: 13px;
+    font-family: var(--font);
+    font-weight: 500;
+    cursor: pointer;
+    transition: all 0.15s;
+    white-space: nowrap;
+  }
+  .btn:hover { background: var(--surface-hover); }
+  .btn:active { transform: scale(0.97); }
+  .btn:disabled {
+    opacity: 0.4;
+    cursor: not-allowed;
+    transform: none;
+  }
+  .btn-primary {
+    background: var(--blue);
+    border-color: var(--blue);
+    color: #fff;
+  }
+  .btn-primary:hover { background: var(--blue-dim); }
+  .btn-danger {
+    border-color: rgba(239, 68, 68, 0.3);
+    color: var(--red);
+  }
+  .btn-danger:hover { background: rgba(239, 68, 68, 0.1); }
+  .btn-save {
+    background: rgba(34, 197, 94, 0.1);
+    border-color: rgba(34, 197, 94, 0.3);
+    color: var(--green);
+    font-weight: 600;
+  }
+  .btn-save:hover { background: rgba(34, 197, 94, 0.15); }
+  .btn-save:disabled { color: var(--text-muted); border-color: var(--border); background: var(--surface); }
+  @keyframes pulseGlow {
+    0%, 100% { box-shadow: 0 0 0 0 rgba(59, 130, 246, 0); }
+    50% { box-shadow: 0 0 12px 2px rgba(59, 130, 246, 0.35); }
+  }
+  .btn.pulse-remind {
+    animation: pulseGlow 2s ease-in-out infinite;
+    border-color: var(--blue);
+  }
+  .controls-divider {
+    height: 1px;
+    background: var(--border);
+    margin: 4px 0;
+  }
+  .btn-row {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 8px;
+  }
+
+  /* ── Instructions ── */
+  .instructions {
+    background: var(--surface);
+    border-radius: 10px;
+    padding: 16px;
+  }
+  .instructions h3 {
+    font-size: 12px;
+    font-weight: 600;
+    color: var(--text-dim);
+    text-transform: uppercase;
+    letter-spacing: 0.05em;
+    margin-bottom: 12px;
+  }
+  .instructions ol {
+    padding-left: 18px;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+  .instructions li {
+    font-size: 12px;
+    line-height: 1.5;
+    color: var(--text-dim);
+  }
+  .instructions li strong { color: var(--text); }
+  .instructions code {
+    font-family: var(--mono);
+    font-size: 11px;
+    background: var(--bg);
+    padding: 1px 5px;
+    border-radius: 3px;
+    color: var(--blue);
+  }
+  .instructions .tip {
+    margin-top: 12px;
+    padding: 10px;
+    background: var(--blue-glow);
+    border-radius: 6px;
+    font-size: 11px;
+    color: var(--text-dim);
+    line-height: 1.5;
+  }
+  .instructions .tip strong { color: var(--blue); }
+
+  /* ── Footer ── */
+  .footer-note {
+    font-size: 11px;
+    color: var(--text-muted);
+    line-height: 1.5;
+    text-align: center;
+  }
+  .footer-note a {
+    color: var(--blue);
+    text-decoration: none;
+  }
+  .footer-note a:hover { text-decoration: underline; }
+
+  /* ── Toast ── */
+  .toast {
+    position: fixed;
+    bottom: 20px;
+    left: 50%;
+    transform: translateX(-50%) translateY(80px);
+    background: var(--surface-hover);
+    border: 1px solid var(--border);
+    color: var(--text);
+    padding: 10px 20px;
+    border-radius: 8px;
+    font-size: 13px;
+    font-family: var(--font);
+    pointer-events: none;
+    opacity: 0;
+    transition: all 0.3s ease-out;
+    z-index: 100;
+  }
+  .toast.show {
+    opacity: 1;
+    transform: translateX(-50%) translateY(0);
+  }
+
+  /* ── Error banner ── */
+  .error-banner {
+    padding: 8px 20px;
+    background: rgba(239, 68, 68, 0.1);
+    border-bottom: 1px solid rgba(239, 68, 68, 0.2);
+    font-size: 12px;
+    color: var(--red);
+    display: none;
+  }
+  .error-banner.show { display: block; }
+</style>
+</head>
+<body>
+
+<!-- Header -->
+<div class="header">
+  <div class="header-left">
+    <div class="logo">LiveScribe <span>/ live transcriber</span></div>
+    <div class="logo-badge">Groq · Whisper</div>
+  </div>
+  <div class="status">
+    <div class="status-dot ready" id="statusDot"></div>
+    <span id="statusText">Ready</span>
+  </div>
+</div>
+
+<!-- Config bar -->
+<div class="config-bar">
+  <label for="apiKey">Groq API Key</label>
+  <input type="password" id="apiKey" placeholder="gsk_..." autocomplete="off" />
+  <div class="config-sep"></div>
+  <label for="langInput">Language</label>
+  <input type="text" id="langInput" placeholder="auto" maxlength="10" autocomplete="off" title="Optional: ISO 639-1 code (en, vi, ja, fr…). Leave blank for auto-detect." />
+  <div class="config-sep"></div>
+  <label for="modelSelect">Model</label>
+  <select id="modelSelect" title="whisper-large-v3: best quality · whisper-large-v3-turbo: faster, lower quota">
+    <option value="whisper-large-v3">large-v3</option>
+    <option value="whisper-large-v3-turbo">large-v3-turbo</option>
+  </select>
+</div>
+
+<!-- Error banner -->
+<div class="error-banner" id="errorBanner"></div>
+
+<!-- Main -->
+<div class="main">
+  <!-- Transcript -->
+  <div class="transcript-panel">
+    <div class="transcript-header">
+      <h2>Live Transcript</h2>
+      <span class="chunk-count" id="chunkCount">0 chunks</span>
+    </div>
+    <div class="transcript-body" id="transcriptBody">
+      <div class="empty-state" id="emptyState">
+        <svg width="40" height="40" fill="none" stroke="currentColor" stroke-width="1.5" viewBox="0 0 24 24" aria-hidden="true">
+          <path d="M12 18.75a6 6 0 006-6v-1.5m-6 7.5a6 6 0 01-6-6v-1.5m6 7.5v3.75m-3.75 0h7.5M12 15.75a3 3 0 01-3-3V4.5a3 3 0 116 0v8.25a3 3 0 01-3 3z"/>
+        </svg>
+        <p>Click "Start Capture" and select your meeting tab</p>
+        <span class="empty-sub">Works with Google Meet, Zoom, Teams, and any browser tab</span>
+      </div>
+    </div>
+  </div>
+
+  <!-- Side panel -->
+  <div class="side-panel">
+    <!-- Controls -->
+    <div class="controls">
+      <button class="btn btn-primary" id="btnStart">▶ Start Capture</button>
+      <button class="btn btn-danger" id="btnStop" disabled>■ Stop Capture</button>
+      <button class="btn" id="btnCopy5m" disabled>Copy Last 5 min</button>
+      <div class="btn-row">
+        <button class="btn" id="btnCopy30" disabled>Copy Last 30s</button>
+        <button class="btn" id="btnCopyAll" disabled>Copy All</button>
+      </div>
+      <button class="btn" id="btnClear" disabled>Clear Session</button>
+      <div class="controls-divider"></div>
+      <button class="btn btn-save" id="btnSave" disabled>End &amp; Save as .md</button>
+    </div>
+
+    <!-- Instructions -->
+    <div class="instructions">
+      <h3>How to use</h3>
+      <ol>
+        <li>Get a free API key at <code>console.groq.com</code></li>
+        <li>Paste it in the <strong>Groq API Key</strong> field above</li>
+        <li>Open your meeting in another tab (Meet, Zoom, Teams…)</li>
+        <li>Click <strong>Start Capture</strong></li>
+        <li>In the browser picker, select the <strong>meeting tab</strong> and check <strong>"Share tab audio"</strong></li>
+        <li>Transcript appears live every ~12s</li>
+        <li>Use <strong>Copy Last 30s</strong> to grab recent context any time</li>
+        <li>After the meeting: <strong>End &amp; Save as .md</strong> → downloads a timestamped note</li>
+      </ol>
+      <div class="tip">
+        <strong>Tip:</strong> Set <strong>Language</strong> to your meeting language (e.g. <code>en</code>, <code>vi</code>, <code>ja</code>) for more accurate transcription. Leave blank to auto-detect.
+      </div>
+    </div>
+
+    <!-- Footer -->
+    <div class="footer-note">
+      Zero install. Runs entirely in your browser.<br>
+      Audio is sent to <a href="https://console.groq.com" target="_blank" rel="noopener">Groq</a> for transcription only — nothing is stored.
+    </div>
+  </div>
+</div>
+
+<!-- Toast -->
+<div class="toast" id="toast"></div>
+
+<script>
+(function() {
+  'use strict';
+
+  // ── State ──
+  var mediaStream = null;
+  var mediaRecorder = null;
+  var chunks = [];
+  var isRecording = false;
+  var sessionStartTime = null;
+  var lastCopyTime = null;
+  var pasteReminderInterval = null;
+  var chunkInterval = null;
+  var audioChunks = [];
+
+  var CHUNK_INTERVAL_MS = 12000;
+  var MIN_BLOB_SIZE = 1000;
+
+  // ── Elements ──
+  var btnStart      = document.getElementById('btnStart');
+  var btnStop       = document.getElementById('btnStop');
+  var btnCopy5m     = document.getElementById('btnCopy5m');
+  var btnCopy30     = document.getElementById('btnCopy30');
+  var btnCopyAll    = document.getElementById('btnCopyAll');
+  var btnClear      = document.getElementById('btnClear');
+  var btnSave       = document.getElementById('btnSave');
+  var statusDot     = document.getElementById('statusDot');
+  var statusText    = document.getElementById('statusText');
+  var apiKeyInput   = document.getElementById('apiKey');
+  var langInput     = document.getElementById('langInput');
+  var modelSelect   = document.getElementById('modelSelect');
+  var transcriptBody = document.getElementById('transcriptBody');
+  var emptyState    = document.getElementById('emptyState');
+  var chunkCountEl  = document.getElementById('chunkCount');
+  var errorBanner   = document.getElementById('errorBanner');
+  var toastEl       = document.getElementById('toast');
+
+  // ── Event listeners ──
+  btnStart.addEventListener('click', startCapture);
+  btnStop.addEventListener('click', stopCapture);
+  btnCopy30.addEventListener('click', copyLast30s);
+  btnCopyAll.addEventListener('click', copyAll);
+  btnCopy5m.addEventListener('click', copyLast5min);
+  btnClear.addEventListener('click', clearSession);
+  btnSave.addEventListener('click', saveMeetingNote);
+
+  // ── Persistence ──
+  var KEY_API   = 'livescribe-groq-key';
+  var KEY_LANG  = 'livescribe-lang';
+  var KEY_MODEL = 'livescribe-model';
+
+  apiKeyInput.value  = localStorage.getItem(KEY_API)   || '';
+  langInput.value    = localStorage.getItem(KEY_LANG)   || '';
+  modelSelect.value  = localStorage.getItem(KEY_MODEL)  || 'whisper-large-v3';
+
+  apiKeyInput.addEventListener('input', function() {
+    localStorage.setItem(KEY_API, apiKeyInput.value.trim());
+    hideError();
+  });
+  langInput.addEventListener('input', function() {
+    localStorage.setItem(KEY_LANG, langInput.value.trim());
+  });
+  modelSelect.addEventListener('change', function() {
+    localStorage.setItem(KEY_MODEL, modelSelect.value);
+  });
+
+  // ── Status ──
+  function setStatus(state, text) {
+    statusDot.className = 'status-dot ' + state;
+    statusText.textContent = text;
+  }
+
+  // ── Error ──
+  function showError(msg) {
+    errorBanner.textContent = msg;
+    errorBanner.classList.add('show');
+    setStatus('error', 'Error');
+  }
+  function hideError() {
+    errorBanner.classList.remove('show');
+  }
+
+  // ── Toast ──
+  function showToast(msg) {
+    toastEl.textContent = msg;
+    toastEl.classList.add('show');
+    setTimeout(function() { toastEl.classList.remove('show'); }, 2000);
+  }
+
+  // ── Timestamp ──
+  function formatTime(date) {
+    return date.toLocaleTimeString('en-US', {
+      hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false
+    });
+  }
+
+  // ── Start capture ──
+  async function startCapture() {
+    var apiKey = apiKeyInput.value.trim();
+    if (!apiKey) {
+      showError('Enter your Groq API key first. Get one free at console.groq.com');
+      apiKeyInput.focus();
+      return;
+    }
+    hideError();
+
+    btnStart.disabled = true;
+    btnStop.disabled = false;
+    setStatus('processing', 'Connecting...');
+
+    try {
+      mediaStream = await navigator.mediaDevices.getDisplayMedia({
+        video: true,
+        audio: true
+      });
+
+      var audioTracks = mediaStream.getAudioTracks();
+      if (audioTracks.length === 0) {
+        showError('No audio track detected. Did you check "Share tab audio" in the picker?');
+        mediaStream.getTracks().forEach(function(t) { t.stop(); });
+        mediaStream = null;
+        btnStart.disabled = false;
+        btnStop.disabled = true;
+        return;
+      }
+
+      // Stop video track — audio only
+      mediaStream.getVideoTracks().forEach(function(t) { t.stop(); });
+
+      var audioStream = new MediaStream(audioTracks);
+
+      // Handle user clicking browser "Stop sharing"
+      audioTracks[0].onended = function() {
+        if (isRecording) stopCapture();
+      };
+
+      isRecording = true;
+      sessionStartTime = new Date();
+      lastCopyTime = Date.now();
+      updateUI();
+      setStatus('recording', 'Recording');
+      startChunkCycle(audioStream);
+
+      // Pulse reminder: suggest copying if 10+ min without copy
+      pasteReminderInterval = setInterval(function() {
+        if (lastCopyTime && Date.now() - lastCopyTime > 600000 && chunks.length > 0) {
+          btnCopy5m.classList.add('pulse-remind');
+        }
+      }, 30000);
+
+    } catch (err) {
+      btnStart.disabled = false;
+      btnStop.disabled = true;
+      if (err.name === 'NotAllowedError') {
+        setStatus('ready', 'Ready');
+        return;
+      }
+      showError('Capture failed: ' + err.message);
+    }
+  }
+
+  // ── Chunk cycle: record → send → repeat ──
+  function startChunkCycle(stream) {
+    audioChunks = [];
+
+    mediaRecorder = new MediaRecorder(stream, {
+      mimeType: 'audio/webm;codecs=opus'
+    });
+
+    mediaRecorder.ondataavailable = function(e) {
+      if (e.data && e.data.size > 0) audioChunks.push(e.data);
+    };
+
+    mediaRecorder.onstop = async function() {
+      var blob = new Blob(audioChunks, { type: 'audio/webm' });
+      audioChunks = [];
+
+      if (blob.size < MIN_BLOB_SIZE) {
+        if (isRecording && mediaRecorder.state === 'inactive') mediaRecorder.start();
+        return;
+      }
+
+      await transcribeChunk(blob);
+
+      if (isRecording && mediaRecorder && mediaRecorder.state === 'inactive') {
+        mediaRecorder.start();
+      }
+    };
+
+    mediaRecorder.start();
+
+    chunkInterval = setInterval(function() {
+      if (mediaRecorder && mediaRecorder.state === 'recording') mediaRecorder.stop();
+    }, CHUNK_INTERVAL_MS);
+  }
+
+  // ── Transcribe via Groq Whisper ──
+  async function transcribeChunk(blob) {
+    var apiKey = apiKeyInput.value.trim();
+    if (!apiKey) return;
+
+    setStatus('processing', 'Transcribing...');
+
+    var lang  = langInput.value.trim();
+    var model = modelSelect.value || 'whisper-large-v3';
+
+    var formData = new FormData();
+    formData.append('file', blob, 'audio.webm');
+    formData.append('model', model);
+    formData.append('response_format', 'text');
+    if (lang) formData.append('language', lang);
+
+    try {
+      var res = await fetch('https://api.groq.com/openai/v1/audio/transcriptions', {
+        method: 'POST',
+        headers: { 'Authorization': 'Bearer ' + apiKey },
+        body: formData
+      });
+
+      if (!res.ok) {
+        var errText = await res.text();
+        if (res.status === 401) {
+          showError('Invalid API key. Check your key at console.groq.com');
+        } else if (res.status === 429) {
+          showError('Rate limit hit. Wait a moment and recording will resume.');
+        } else {
+          showError('Groq API error (' + res.status + '): ' + errText.slice(0, 120));
+        }
+        if (isRecording) setStatus('recording', 'Recording');
+        return;
+      }
+
+      var text = (await res.text()).trim();
+      if (text.length > 0) {
+        addChunk(text);
+        hideError();
+      }
+
+    } catch (err) {
+      showError('Network error: ' + err.message);
+    }
+
+    if (isRecording) setStatus('recording', 'Recording');
+  }
+
+  // ── Add transcript chunk (safe DOM — no innerHTML) ──
+  function addChunk(text) {
+    emptyState.style.display = 'none';
+
+    var prevLatest = transcriptBody.querySelector('.chunk.latest');
+    if (prevLatest) prevLatest.classList.remove('latest');
+
+    var el = document.createElement('div');
+    el.className = 'chunk latest';
+
+    var timeEl = document.createElement('div');
+    timeEl.className = 'chunk-time';
+    timeEl.textContent = formatTime(new Date());
+    el.appendChild(timeEl);
+
+    el.appendChild(document.createTextNode(text));
+    transcriptBody.appendChild(el);
+
+    chunks.push({ text: text, time: new Date() });
+    chunkCountEl.textContent = chunks.length + ' chunk' + (chunks.length !== 1 ? 's' : '');
+    transcriptBody.scrollTop = transcriptBody.scrollHeight;
+    updateUI();
+  }
+
+  // ── Stop capture ──
+  function stopCapture() {
+    isRecording = false;
+
+    if (chunkInterval) { clearInterval(chunkInterval); chunkInterval = null; }
+    if (pasteReminderInterval) { clearInterval(pasteReminderInterval); pasteReminderInterval = null; }
+    btnCopy5m.classList.remove('pulse-remind');
+
+    if (mediaRecorder && mediaRecorder.state === 'recording') mediaRecorder.stop();
+
+    if (mediaStream) {
+      mediaStream.getTracks().forEach(function(t) { t.stop(); });
+      mediaStream = null;
+    }
+
+    setStatus('stopped', 'Stopped');
+    updateUI();
+  }
+
+  // ── Copy helpers ──
+  function resetPasteReminder() {
+    lastCopyTime = Date.now();
+    btnCopy5m.classList.remove('pulse-remind');
+  }
+
+  function copyLast30s() {
+    if (chunks.length === 0) return;
+    var last2 = chunks.slice(-2).map(function(c) { return c.text; }).join('\n\n');
+    navigator.clipboard.writeText(last2).then(function() {
+      showToast('Copied last ' + Math.min(2, chunks.length) + ' chunk(s)');
+      resetPasteReminder();
+    });
+  }
+
+  function copyLast5min() {
+    if (chunks.length === 0) return;
+    var last25 = chunks.slice(-25);
+    navigator.clipboard.writeText(last25.map(function(c) { return c.text; }).join('\n\n')).then(function() {
+      showToast('Copied ~5 min (' + last25.length + ' chunks)');
+      resetPasteReminder();
+    });
+  }
+
+  function copyAll() {
+    if (chunks.length === 0) return;
+    var all = chunks.map(function(c) {
+      return '[' + formatTime(c.time) + ']\n' + c.text;
+    }).join('\n\n');
+    navigator.clipboard.writeText(all).then(function() {
+      showToast('Copied full transcript (' + chunks.length + ' chunks)');
+      resetPasteReminder();
+    });
+  }
+
+  // ── Clear session ──
+  function clearSession() {
+    chunks = [];
+    transcriptBody.querySelectorAll('.chunk').forEach(function(el) { el.remove(); });
+    emptyState.style.display = '';
+    chunkCountEl.textContent = '0 chunks';
+    hideError();
+    if (!isRecording) setStatus('ready', 'Ready');
+    updateUI();
+  }
+
+  // ── Save meeting note as .md ──
+  function generateSlug(text) {
+    return text
+      .toLowerCase()
+      .replace(/[^a-z0-9\s]/g, '')
+      .trim()
+      .split(/\s+/)
+      .slice(0, 6)
+      .join('-');
+  }
+
+  function formatDate(date) {
+    var y = date.getFullYear();
+    var m = String(date.getMonth() + 1).padStart(2, '0');
+    var d = String(date.getDate()).padStart(2, '0');
+    return y + '-' + m + '-' + d;
+  }
+
+  function generateMarkdown() {
+    var now     = new Date();
+    var dateStr = formatDate(now);
+    var startStr = sessionStartTime ? formatTime(sessionStartTime) : formatTime(chunks[0].time);
+    var endStr   = chunks.length > 0 ? formatTime(chunks[chunks.length - 1].time) : formatTime(now);
+
+    var titleChunk = chunks.find(function(c) { return c.text.length > 20; }) || chunks[0];
+    var title = titleChunk.text.split(/[.!?]/)[0].trim();
+    if (title.length > 60) title = title.substring(0, 60).trim();
+
+    var lines = [];
+    lines.push('# Meeting Note — ' + dateStr);
+    lines.push('## ' + title);
+    lines.push('');
+    lines.push('**Start:** ' + startStr + ' · **End:** ' + endStr + ' · **Chunks:** ' + chunks.length);
+    lines.push('');
+    lines.push('---');
+    lines.push('');
+    lines.push('## Transcript');
+    lines.push('');
+    chunks.forEach(function(c) {
+      lines.push('[' + formatTime(c.time) + '] ' + c.text);
+      lines.push('');
+    });
+    lines.push('---');
+    lines.push('');
+    lines.push('## Action Items');
+    lines.push('');
+    lines.push('- [ ] ');
+    lines.push('');
+    lines.push('## Notes');
+    lines.push('');
+    lines.push('_Transcribed with [LiveScribe](https://github.com/tiennguyentthao/live-scribe) · Groq Whisper_');
+
+    return { content: lines.join('\n'), slug: generateSlug(titleChunk.text), dateStr: dateStr };
+  }
+
+  async function saveMeetingNote() {
+    if (chunks.length === 0) return;
+
+    if (isRecording) stopCapture();
+
+    var note     = generateMarkdown();
+    var fileName = note.dateStr + '-' + note.slug + '.md';
+
+    if (window.showSaveFilePicker) {
+      try {
+        var handle = await window.showSaveFilePicker({
+          suggestedName: fileName,
+          types: [{ description: 'Markdown', accept: { 'text/markdown': ['.md'] } }]
+        });
+        var writable = await handle.createWritable();
+        await writable.write(note.content);
+        await writable.close();
+        showToast('Saved: ' + fileName);
+        return;
+      } catch (err) {
+        if (err.name === 'AbortError') return;
+      }
+    }
+
+    // Fallback download
+    var blob = new Blob([note.content], { type: 'text/markdown' });
+    var url  = URL.createObjectURL(blob);
+    var a    = document.createElement('a');
+    a.href = url;
+    a.download = fileName;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    URL.revokeObjectURL(url);
+    showToast('Downloaded: ' + fileName);
+  }
+
+  // ── UI state ──
+  function updateUI() {
+    btnStart.disabled   = isRecording;
+    btnStop.disabled    = !isRecording;
+    btnCopy5m.disabled  = chunks.length === 0;
+    btnCopy30.disabled  = chunks.length === 0;
+    btnCopyAll.disabled = chunks.length === 0;
+    btnClear.disabled   = chunks.length === 0 && !isRecording;
+    btnSave.disabled    = chunks.length === 0;
+  }
+
+})();
+</script>
+
+</body>
+</html>
